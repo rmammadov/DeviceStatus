@@ -14,11 +14,11 @@ import UIKit
 extension UIDevice.BatteryState {
     var description: String {
         switch self {
-        case .unknown: return "unknown"
-        case .unplugged: return "unplugged"
-        case .charging: return "charging"
-        case .full: return "full"
-        @unknown default: return "unknown"
+        case .unknown: return Strings.Battery.unknown
+        case .unplugged: return Strings.Battery.unplugged
+        case .charging: return Strings.Battery.charging
+        case .full: return Strings.Battery.full
+        @unknown default: return Strings.Battery.unknown
         }
     }
 }

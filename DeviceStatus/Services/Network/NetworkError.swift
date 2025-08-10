@@ -20,13 +20,13 @@ enum NetworkError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidURL:
-            return "Invalid server URL"
+            return Strings.NetworkError.invalidURL
         case .invalidResponse(let code):
-            return "Server error (Code: \(code))"
+            return Strings.NetworkError.invalidResponse(code)
         case .encodingError:
-            return "Failed to encode data"
+            return Strings.NetworkError.encodingError
         case .unexpectedError(let message):
-            return "Network error: \(message)"
+            return Strings.NetworkError.networkError(message)
         }
     }
 }

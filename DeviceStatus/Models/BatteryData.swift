@@ -20,7 +20,7 @@ struct BatteryData: Codable {
     let appVersion: String
     
     init() {
-        self.deviceId = UIDevice.current.identifierForVendor?.uuidString ?? "unknown"
+        self.deviceId = UIDevice.current.identifierForVendor?.uuidString ?? Strings.Device.unknownId
         self.batteryLevel = UIDevice.current.batteryLevel
         self.batteryState = UIDevice.current.batteryState.description
         self.timestamp = ISO8601DateFormatter().string(from: Date())

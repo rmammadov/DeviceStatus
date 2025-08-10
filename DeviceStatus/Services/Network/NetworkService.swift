@@ -1,5 +1,5 @@
 //
-//  NetworkServiceProtocol.swift
+//  NetworkService.swift
 //  DeviceStatus
 //
 //  Created by Rahman Mammadov on 09.08.2025.
@@ -44,15 +44,16 @@ class NetworkService: NetworkServiceProtocol {
             request.setValue(AppConstants.Network.userAgent, forHTTPHeaderField: "User-Agent")
             request.httpBody = finalPayload
             
-            print("🌐 Sending battery data to: \(baseURL)")
-            print("📦 Payload size: \(finalPayload.count) bytes")
+            print(Strings.Network.sendingData(baseURL))
+            print(Strings.Network.payloadSize(finalPayload.count))
             
             // Send request with detailed logging
             let (responseData, response) = try await session.data(for: request)
             
             if let httpResponse = response as? HTTPURLResponse {
-                print("📡 Response status: \(httpResponse.statusCode)")
-                print("📄 Response data: \(String(data: responseData, encoding: .utf8) ?? "No data")")
+                print(Strings.Network.responseStatus(httpResponse.statusCode))
+                let responseString = String(data: responseData, encoding: .utf8) ?? Strings.Network.noData
+                print(Strings.Network.responseData(responseString))
                 
                 // JSONPlaceholder returns 201 for POST requests, so accept both 200 and 201
                 guard 200...299 ~= httpResponse.statusCode else {
@@ -61,10 +62,10 @@ class NetworkService: NetworkServiceProtocol {
             }
             
         } catch let error as NetworkError {
-            print("❌ Network error: \(error.localizedDescription)")
+            print(Strings.Network.networkError(error.localizedDescription))
             throw error
         } catch {
-            print("❌ Unexpected error: \(error.localizedDescription)")
+            print(Strings.Network.unexpectedError(error.localizedDescription))
             throw NetworkError.unexpectedError(error.localizedDescription)
         }
     }

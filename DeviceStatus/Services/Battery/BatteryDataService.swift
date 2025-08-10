@@ -10,211 +10,312 @@
 // ================================
 
 import Foundation
-import UIKit
 import Combine
-import BackgroundTasks // For iOS 13+ background execution
+import UIKit
+import BackgroundTasks
 
-class BatteryDataService: BatteryDataServiceProtocol {
-    @Published var isCollecting = false
+class BatteryDataService: ObservableObject {
+    // MARK: - Published Properties
+    @Published var isCollecting: Bool = false
     @Published var lastCollectionTime: Date?
-    @Published var collectionCount = 0
+    @Published var collectionCount: Int = 0
     @Published var lastError: String?
     
-    private let networkService: NetworkServiceProtocol
-    private var timer: Timer?
-    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    // MARK: - Private Properties
+    private var collectionTimer: Timer?
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private let networkService = NetworkService()
+    private var cancellables = Set<AnyCancellable>()
     
-    // Collection interval from constants
-    private let collectionInterval: TimeInterval = AppConstants.Collection.intervalSeconds
-    
-    // Background task identifier from constants
-    static let backgroundTaskIdentifier = AppConstants.Collection.backgroundTaskIdentifier
-    
-    init(networkService: NetworkServiceProtocol = NetworkService()) {
-        self.networkService = networkService
-        setupBatteryMonitoring()
-        setupBackgroundTasks()
+    init() {
+        setupBackgroundTaskRegistration()
+        setupNotifications()
     }
     
     deinit {
         stopCollection()
+        removeNotifications()
     }
     
-    // MARK: - Public Methods
+    // MARK: - Notification Setup
+    
+    private func setupNotifications() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(appDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification,
+            object: nil
+        )
+        
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(appWillEnterForeground),
+            name: UIApplication.willEnterForegroundNotification,
+            object: nil
+        )
+    }
+    
+    private func removeNotifications() {
+        NotificationCenter.default.removeObserver(self)
+    }
+    
+    @objc private func appDidEnterBackground() {
+        handleAppDidEnterBackground()
+    }
+    
+    @objc private func appWillEnterForeground() {
+        handleAppWillEnterForeground()
+    }
+    
+    // MARK: - Background Task Setup
+    
+    private func setupBackgroundTaskRegistration() {
+        let success = BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: AppConstants.Collection.backgroundTaskIdentifier,
+            using: nil
+        ) { [weak self] task in
+            self?.handleBackgroundTask(task as! BGAppRefreshTask)
+        }
+        
+        if success {
+            print(Strings.Background.taskRegistered(AppConstants.Collection.backgroundTaskIdentifier))
+        } else {
+            print(Strings.Background.taskRegistrationFailed(AppConstants.Collection.backgroundTaskIdentifier))
+            DispatchQueue.main.async {
+                self.lastError = Strings.Background.taskRegistrationFailedGeneric
+            }
+        }
+    }
+    
+    private func handleBackgroundTask(_ task: BGAppRefreshTask) {
+        print(Strings.Background.taskExecuting)
+        
+        task.expirationHandler = {
+            print(Strings.Background.taskExpired)
+            task.setTaskCompleted(success: false)
+        }
+        
+        // Perform one battery collection in background
+        Task {
+            let success = await performSingleCollectionAsync()
+            print(success ? Strings.Background.collectionCompleted : Strings.Background.collectionFailed)
+            
+            // Schedule next background task before completing
+            self.scheduleBackgroundRefresh()
+            task.setTaskCompleted(success: success)
+        }
+    }
+    
+    private func scheduleBackgroundRefresh() {
+        // Cancel any existing requests first
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: AppConstants.Collection.backgroundTaskIdentifier)
+        
+        let request = BGAppRefreshTaskRequest(identifier: AppConstants.Collection.backgroundTaskIdentifier)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: AppConstants.Collection.intervalSeconds)
+        
+        do {
+            try BGTaskScheduler.shared.submit(request)
+            let minutes = Int(AppConstants.Collection.intervalSeconds / 60)
+            print(Strings.Background.taskScheduled(minutes))
+        } catch {
+            let errorMessage: String
+            if let bgError = error as? BGTaskScheduler.Error {
+                switch bgError.code {
+                case .unavailable:
+                    errorMessage = Strings.Background.refreshDisabled
+                case .tooManyPendingTaskRequests:
+                    errorMessage = Strings.Background.tooManyRequests
+                case .notPermitted:
+                    errorMessage = Strings.Background.notPermitted
+                @unknown default:
+                    errorMessage = Strings.Background.taskError(bgError.localizedDescription)
+                }
+            } else {
+                errorMessage = Strings.Background.unknownError(error.localizedDescription)
+            }
+            
+            print(Strings.Background.schedulingFailed(errorMessage))
+            DispatchQueue.main.async {
+                self.lastError = Strings.Background.schedulingFailedGeneric(errorMessage)
+            }
+        }
+    }
+    
+    // MARK: - Collection Control
     
     func startCollection() {
         guard !isCollecting else { return }
         
-        print("📊 Starting continuous battery data collection...")
+        print(Strings.Collection.starting)
         
-        DispatchQueue.main.async {
-            self.isCollecting = true
-            self.lastError = nil
-        }
+        isCollecting = true
+        lastError = nil
         
-        // Start continuous background collection immediately
-        startContinuousCollection()
+        // Start foreground timer
+        startForegroundTimer()
         
-        // Schedule background app refresh
+        // Schedule background tasks for when app goes to background
         scheduleBackgroundRefresh()
         
-        print("📊 Battery data collection started (collecting every \(AppConstants.Collection.intervalMinutes) minutes)")
-        print("🔋 Current battery level: \(Int(UIDevice.current.batteryLevel * 100))%")
-        print("🔄 Status: ACTIVE - Collecting and sending data continuously")
+        // Perform first collection immediately
+        Task {
+            let success = await performSingleCollectionAsync()
+            if !success {
+                print(Strings.Collection.initialFailed)
+            }
+        }
+        
+        print(Strings.Collection.started)
     }
     
     func stopCollection() {
         guard isCollecting else { return }
         
-        print("🛑 Stopping battery data collection...")
+        print(Strings.Collection.stopping)
         
-        timer?.invalidate()
-        timer = nil
+        isCollecting = false
         
-        DispatchQueue.main.async {
-            self.isCollecting = false
+        // Stop foreground timer
+        collectionTimer?.invalidate()
+        collectionTimer = nil
+        
+        // Cancel background tasks
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: AppConstants.Collection.backgroundTaskIdentifier)
+        
+        // End any running background task
+        if backgroundTask != .invalid {
+            UIApplication.shared.endBackgroundTask(backgroundTask)
+            backgroundTask = .invalid
         }
         
-        endBackgroundTask()
-        
-        print("📊 Battery data collection stopped")
-        print("🔄 Status: INACTIVE - No longer collecting data")
+        print(Strings.Collection.stopped)
     }
     
-    // MARK: - Private Methods
+    // MARK: - Timer Management
     
-    private func setupBatteryMonitoring() {
-        // Enable battery monitoring to get accurate battery data
-        UIDevice.current.isBatteryMonitoringEnabled = true
-    }
-    
-    private func setupBackgroundTasks() {
-        // Register background task for iOS 13+
-        if #available(iOS 13.0, *) {
-            BGTaskScheduler.shared.register(
-                forTaskWithIdentifier: Self.backgroundTaskIdentifier,
-                using: nil
-            ) { task in
-                self.handleBackgroundTask(task as! BGAppRefreshTask)
-            }
-        }
-    }
-    
-    private func startContinuousCollection() {
-        // Collect and send data immediately
-        Task {
-            await collectAndSendData()
-        }
-        
-        // Set up timer for continuous collection
-        timer = Timer.scheduledTimer(withTimeInterval: collectionInterval, repeats: true) { [weak self] _ in
+    private func startForegroundTimer() {
+        collectionTimer = Timer.scheduledTimer(withTimeInterval: AppConstants.Collection.intervalSeconds, repeats: true) { [weak self] _ in
             Task {
-                await self?.collectAndSendData()
+                let success = await self?.performSingleCollectionAsync() ?? false
+                if !success {
+                    print(Strings.Collection.scheduledFailed)
+                }
             }
-        }
-        
-        // Ensure timer works in background
-        if let timer = timer {
-            RunLoop.main.add(timer, forMode: .common)
         }
     }
     
-    private func collectAndSendData() async {
-        // Only collect if actively collecting
-        guard isCollecting else {
-            print("⏸️ Collection paused - not sending data")
-            return
+    // MARK: - Data Collection (Async Version)
+    
+    @MainActor private func performSingleCollectionAsync() async -> Bool {
+        // Start background task to ensure completion even if app backgrounds
+        backgroundTask = await UIApplication.shared.beginBackgroundTask(withName: "BatteryCollection") {
+            // Handle expiration
+            if self.backgroundTask != .invalid {
+                UIApplication.shared.endBackgroundTask(self.backgroundTask)
+                self.backgroundTask = .invalid
+            }
         }
         
-        // Start background task to ensure completion even if app goes to background
-        beginBackgroundTask()
+        defer {
+            // Always end background task when done
+            if backgroundTask != .invalid {
+                UIApplication.shared.endBackgroundTask(backgroundTask)
+                backgroundTask = .invalid
+            }
+        }
+        
+        // Enable battery monitoring
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        
+        // Get current battery data
+        let batteryData = getCurrentBatteryData()
+        
+        // Log current status
+        let batteryPercentage = Int(batteryData.batteryLevel * 100)
+        print(Strings.Battery.currentLevel(batteryPercentage))
+        print(Strings.Status.collectingSending)
         
         do {
-            let batteryData = BatteryData()
-            print("🔋 Collecting battery data: \(Int(batteryData.batteryLevel * 100))% (\(batteryData.batteryState))")
-            
+            // Send data using async method
             try await networkService.sendBatteryData(batteryData)
             
             // Update UI on main thread
             await MainActor.run {
-                self.collectionCount += 1
-                self.lastCollectionTime = Date()
-                self.lastError = nil
-                
-                // Force UI update
-                self.objectWillChange.send()
+                handleSuccessfulCollection()
             }
             
-            print("✅ Battery data sent successfully (#\(self.collectionCount))")
-            print("📡 Next collection in \(AppConstants.Collection.intervalMinutes) minutes")
+            return true
             
         } catch {
+            // Update UI on main thread
             await MainActor.run {
-                self.lastError = error.localizedDescription
-                
-                // Force UI update
-                self.objectWillChange.send()
+                if let networkError = error as? NetworkError {
+                    handleFailedCollection(networkError)
+                } else {
+                    handleFailedCollection(NetworkError.unexpectedError(error.localizedDescription))
+                }
             }
-            print("❌ Failed to send battery data: \(error.localizedDescription)")
             
-            // Continue collection despite errors
-            print("🔄 Will retry on next collection cycle")
-        }
-        
-        endBackgroundTask()
-    }
-    
-    // MARK: - Background App Refresh (iOS 13+)
-    
-    private func scheduleBackgroundRefresh() {
-        guard #available(iOS 13.0, *) else { return }
-        
-        let request = BGAppRefreshTaskRequest(identifier: Self.backgroundTaskIdentifier)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: collectionInterval)
-        
-        do {
-            try BGTaskScheduler.shared.submit(request)
-            print("🔄 Background refresh scheduled")
-        } catch {
-            print("❌ Could not schedule background refresh: \(error)")
+            return false
         }
     }
     
-    @available(iOS 13.0, *)
-    private func handleBackgroundTask(_ task: BGAppRefreshTask) {
-        print("🌙 Background task executing...")
-        
-        // Schedule next background refresh
-        scheduleBackgroundRefresh()
-        
-        task.expirationHandler = {
-            task.setTaskCompleted(success: false)
-        }
-        
+    // MARK: - Data Collection (Legacy Combine Version for Timer)
+    
+    private func performSingleCollection(completion: @escaping (Bool) -> Void) {
         Task {
-            if isCollecting {
-                await collectAndSendData()
-            }
-            task.setTaskCompleted(success: true)
+            let success = await performSingleCollectionAsync()
+            completion(success)
         }
     }
     
-    // MARK: - Background Task Management
+    // MARK: - Battery Data Creation
     
-    private func beginBackgroundTask() {
-        endBackgroundTask() // End any existing task first
+    private func getCurrentBatteryData() -> BatteryData {
+        let device = UIDevice.current
+        device.isBatteryMonitoringEnabled = true
         
-        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: AppConstants.Collection.backgroundTaskName) {
-            // Called if the system needs to terminate the background task
-            print("⚠️ Background task expired, ending gracefully")
-            self.endBackgroundTask()
+        // Use the BatteryData's init() method which handles all the device data
+        return BatteryData()
+    }
+    
+    // MARK: - Result Handlers
+    
+    private func handleSuccessfulCollection() {
+        collectionCount += 1
+        lastCollectionTime = Date()
+        lastError = nil
+        
+        print(Strings.Network.uploadSuccess(collectionCount))
+    }
+    
+    private func handleFailedCollection(_ error: NetworkError) {
+        lastError = Strings.NetworkError.uploadFailed(error.localizedDescription)
+        print(Strings.Network.uploadFailed(error.localizedDescription))
+        
+        // Don't stop collection on network errors, just log them
+        // The timer will try again in the next cycle
+    }
+}
+
+// MARK: - App Lifecycle Support
+
+extension BatteryDataService {
+    
+    func handleAppDidEnterBackground() {
+        print(Strings.Lifecycle.appBackground)
+        if isCollecting {
+            scheduleBackgroundRefresh()
         }
     }
     
-    private func endBackgroundTask() {
-        if backgroundTaskID != .invalid {
-            UIApplication.shared.endBackgroundTask(backgroundTaskID)
-            backgroundTaskID = .invalid
+    func handleAppWillEnterForeground() {
+        print(Strings.Lifecycle.appForeground)
+        if isCollecting {
+            // Restart foreground timer if needed
+            if collectionTimer == nil {
+                startForegroundTimer()
+            }
         }
     }
 }

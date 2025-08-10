@@ -34,11 +34,11 @@ struct StatusCardView: View {
                 HStack {
                     Image(systemName: batteryIconName)
                         .foregroundColor(batteryColor)
-                    Text("Current Battery")
+                    Text(Strings.UI.currentBattery)
                         .font(.headline)
                 }
                 
-                Text("\(Int(currentBatteryLevel * 100))%")
+                Text(Strings.Format.percentage(Int(currentBatteryLevel * 100)))
                     .font(.title)
                     .fontWeight(.bold)
                 
@@ -53,31 +53,31 @@ struct StatusCardView: View {
             VStack(spacing: 12) {
                 StatusRow(
                     icon: isCollecting ? "circle.fill" : "circle",
-                    title: "Collection Status",
-                    value: isCollecting ? "🟢 ACTIVE" : "🔴 STOPPED",
+                    title: Strings.UI.collectionStatus,
+                    value: isCollecting ? Strings.Status.active : Strings.Status.stopped,
                     color: isCollecting ? .green : .red
                 )
                 
                 if isCollecting {
                     StatusRow(
                         icon: "arrow.clockwise",
-                        title: "Mode",
-                        value: "Continuous Background",
+                        title: Strings.UI.mode,
+                        value: Strings.Status.continuousBackground,
                         color: .blue
                     )
                 }
                 
                 StatusRow(
                     icon: "number",
-                    title: "Data Sent",
-                    value: "\(collectionCount)",
+                    title: Strings.UI.dataSent,
+                    value: Strings.Format.count(collectionCount),
                     color: .purple
                 )
                 
                 if let lastTime = lastCollectionTime {
                     StatusRow(
                         icon: "clock",
-                        title: "Last Collection",
+                        title: Strings.UI.lastCollection,
                         value: formatTime(lastTime),
                         color: .orange
                     )
@@ -86,7 +86,7 @@ struct StatusCardView: View {
                 if let error = lastError {
                     StatusRow(
                         icon: "exclamationmark.triangle",
-                        title: "Last Error",
+                        title: Strings.UI.lastError,
                         value: error,
                         color: .red
                     )

@@ -1,5 +1,5 @@
 //
-//  ContentView.swift
+//  HomeView.swift
 //  DeviceStatus
 //
 //  Created by Rahman Mammadov on 09.08.2025.
@@ -23,7 +23,7 @@ struct HomeView: View {
                         .font(.system(size: 50))
                         .foregroundColor(.green)
                     
-                    Text("Device Status")
+                    Text(Strings.UI.batteryStatus)
                         .font(.title)
                         .fontWeight(.bold)
                 }
@@ -45,7 +45,7 @@ struct HomeView: View {
                 Button(action: viewModel.toggleCollection) {
                     HStack {
                         Image(systemName: viewModel.isCollecting ? "stop.fill" : "play.fill")
-                        Text(viewModel.isCollecting ? "Stop Collection" : "Start Collection")
+                        Text(viewModel.isCollecting ? Strings.Button.stopCollection : Strings.Button.startCollection)
                     }
                     .font(.headline)
                     .foregroundColor(.white)
@@ -60,7 +60,7 @@ struct HomeView: View {
                 .scaleEffect(viewModel.isCollecting ? AppConstants.UI.buttonScaleActive : AppConstants.UI.buttonScaleInactive)
                 .animation(.easeInOut(duration: AppConstants.UI.buttonAnimation), value: viewModel.isCollecting)
             }
-            .navigationTitle("Device Status")
+            .navigationTitle(Strings.UI.deviceStatus)
             .navigationBarTitleDisplayMode(.inline)
         }
     }

@@ -24,10 +24,10 @@ struct AppConstants {
     
     // MARK: - Collection Configuration
     struct Collection {
-        static let intervalSeconds: TimeInterval = 120 // 2 minutes
+        static let intervalSeconds: TimeInterval = 2 * 60 // 2 minutes
         static let intervalMinutes: Int = Int(intervalSeconds / 60)
         static let backgroundTaskName = "DeviceStatusCollection"
-        static let backgroundTaskIdentifier = "com.devicestatus.battery-collection"
+        static let backgroundTaskIdentifier = "ua.codeteam.DeviceStatus.BatteryStatus"
     }
     
     // MARK: - UI Configuration
@@ -47,4 +47,3 @@ struct AppConstants {
         static let bundleIdentifier = Bundle.main.bundleIdentifier ?? "com.devicestatus.app"
     }
 }
-
